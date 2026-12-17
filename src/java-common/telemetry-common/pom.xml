@@ -33,9 +33,6 @@
     </parent>
 
     <properties>
-        <!-- This library is still in beta. We want to upgrade to a stable
-             version ASAP because it will allow us to remove the Spring
-             snapshots repository. -->
         <dependency.spring-cloud-sleuth-otel-autoconfigure.version>1.1.2</dependency.spring-cloud-sleuth-otel-autoconfigure.version>
         <dependency.p6spy.version>3.9.1</dependency.p6spy.version>
         <dependency.jimfs.version>1.2</dependency.jimfs.version>
@@ -227,19 +224,9 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>lttng</groupId>
-            <artifactId>liblttng-ust-agent</artifactId>
-            <version>1.0.0</version>
-        </dependency>
-        <dependency>
-            <groupId>lttng</groupId>
-            <artifactId>lttng-ust-agent-common</artifactId>
-            <version>1.0.0</version>
-        </dependency>
-        <dependency>
-            <groupId>lttng</groupId>
-            <artifactId>lttng-ust-agent-jul</artifactId>
-            <version>1.0.0</version>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-trace</artifactId>
+            <version>${dependency.opentelemetry-api.version}</version>
         </dependency>
     </dependencies>
 
@@ -255,11 +242,4 @@
         </dependencies>
     </dependencyManagement>
 
-    <repositories>
-        <repository>
-            <id>data-local</id>
-            <name>data</name>
-            <url>file://${project.basedir}/repo</url>
-        </repository>
-    </repositories>
 </project>

@@ -14,7 +14,7 @@ FROM bos-python
 LABEL org.opencontainers.image.source=https://github.com/nginxinc/bank-of-sirius
 
 ENV PORT 8040
-ENV THREADS 4
+#ENV THREADS 4
 
 # show python logs as they occur
 ENV PYTHONUNBUFFERED 0
@@ -23,9 +23,6 @@ ENV APP_NAME contacts
 
 # explicitly set a fallback log level in case no log level is defined by Kubernetes
 ENV LOG_LEVEL info
-
-# Copy over common Python dependencies
-COPY --from=bos-python-common /app/* /app/
 
 # Install dependencies
 COPY requirements.txt /app/requirements.txt
@@ -37,12 +34,17 @@ RUN set -eux; \
         python3-sqlalchemy=1.3.22* \
         python3-wrapt=1.12.1-4*; \
     pip3 install /env/wheels/grpcio/*; \
-	pip3 install /env/opentelemetry-python/opentelemetry-sdk/; \
     pip3 install --requirement /app/requirements.txt; \
     apt-get autoremove -q -y; \
     apt-get clean; \
     chown "app:app" /app; \
     rm -rf /var/lib/apt/lists/* /root/.cache /env/cache/*
+
+# Apply the SDK overlay after pip has resolved the application's requirements.
+RUN python3 -c 'from importlib.metadata import version; assert version("opentelemetry-sdk") == "1.11.1"'
+COPY --from=bos-python-sdk / /
+ENV LD_LIBRARY_PATH=/opt/ust/lib SIRIUS_LTTNG_ENABLED=true
+COPY --from=bos-python-common /app/* /app/
 
 # Add application code
 COPY *.py /app/

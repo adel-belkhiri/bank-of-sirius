@@ -1,0 +1,19 @@
+# Build the OpenTelemetry SDK once. The application requirements still resolve
+# against the same 1.11.1 wheel, then the instrumented trace module replaces it.
+# Bullseye has the older 2.12 UST ABI. Build 2.15 against its own libc.
+FROM bos-python AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends bzip2 curl g++ make patch pkg-config && \
+    rm -rf /var/lib/apt/lists/* && \
+    pip3 install --no-deps --no-compile --target /sdk opentelemetry-sdk==1.11.1
+COPY build-ust.sh /tmp/
+RUN sh /tmp/build-ust.sh
+ENV PKG_CONFIG_PATH=/opt/ust/lib/pkgconfig LD_LIBRARY_PATH=/opt/ust/lib
+COPY patch/ /tmp/patch/
+RUN cd /sdk && patch --fuzz=0 -p3 < /tmp/patch/lttng-instrumentation.patch && \
+    gcc -shared -fPIC -O2 -Wall -I/tmp/patch/native /tmp/patch/native/span-provider.c \
+        -o /opt/runtime/libsirius_python.so $(pkg-config --cflags --libs lttng-ust)
+
+FROM scratch
+COPY --from=builder /opt/runtime/ /opt/ust/lib/
+COPY --from=builder /sdk/opentelemetry/sdk/trace/__init__.py /env/lib/python3.9/site-packages/opentelemetry/sdk/trace/
+COPY patch/_lttng.py /env/lib/python3.9/site-packages/opentelemetry/sdk/trace/

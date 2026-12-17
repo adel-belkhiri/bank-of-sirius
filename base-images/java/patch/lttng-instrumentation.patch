@@ -1,0 +1,99 @@
+--- a/io/opentelemetry/sdk/trace/SdkSpan.java
++++ b/io/opentelemetry/sdk/trace/SdkSpan.java
+@@ -25,16 +25,12 @@
+ import io.opentelemetry.sdk.trace.data.StatusData;
+ import io.opentelemetry.sdk.trace.internal.data.ExceptionEventData;
+-import io.opentelemetry.semconv.resource.attributes.ResourceAttributes;
+-import java.io.IOException;
+ import java.util.ArrayList;
+ import java.util.Collections;
+ import java.util.List;
+ import java.util.concurrent.TimeUnit;
+-import java.util.logging.Handler;
+ import java.util.logging.Level;
+ import java.util.logging.Logger;
+ import javax.annotation.Nullable;
+ import javax.annotation.concurrent.ThreadSafe;
+-import org.lttng.ust.agent.jul.LttngLogHandler;
+
+ /** Implementation for the {@link Span} class that records trace events. */
+@@ -43,7 +39,17 @@
+
+   private static final Logger logger = Logger.getLogger(SdkSpan.class.getName());
+-  // Logger used for tracing with LTTng
+-  private static final Logger traceLogger;
+-  private static Handler lttngUstLogHandler;
++
++  private static final boolean LTTNG_ENABLED =
++      Boolean.parseBoolean(System.getenv("SIRIUS_LTTNG_ENABLED"));
++
++  static {
++    if (LTTNG_ENABLED) {
++      System.loadLibrary("sirius_span_tracepoints");
++    }
++  }
++
++  private static native void traceSpanStart(String traceId, String spanId, String parentSpanId);
++  private static native void traceSpanEnd(
++      String traceId, String spanId, String serviceName, String operation);
+
+   // The config used when constructing this Span.
+@@ -94,18 +100,4 @@
+   @GuardedBy("lock")
+   private boolean hasEnded;
+-
+-  static {
+-    try {
+-      lttngUstLogHandler = new LttngLogHandler();
+-    } catch (IOException e) {
+-      logger.log(Level.WARNING, "Error setting an LttngLogHandler instance");
+-    }
+-
+-    traceLogger = Logger.getLogger("opentelemtry-ust");
+-    traceLogger.setUseParentHandlers(false);
+-    if (lttngUstLogHandler != null) {
+-      traceLogger.addHandler(lttngUstLogHandler);
+-    }
+-  }
+
+   private SdkSpan(
+@@ -208,16 +200,9 @@
+             totalRecordedLinks,
+             startEpochNanos);
+-
+-    traceLogger.info(
+-        "trace_id:"
+-            + context.getTraceId()
+-            + ", span_id:"
+-            + context.getSpanId()
+-            + ", parent_span_id:"
+-            + parentSpan.getSpanContext().getSpanId()
+-			);
+-
+     // Call onStart here instead of calling in the constructor to make sure the span is completely
+     // initialized.
++    if (LTTNG_ENABLED) {
++      traceSpanStart(context.getTraceId(), context.getSpanId(), span.parentSpanContext.getSpanId());
++    }
+     spanProcessor.onStart(parentContext, span);
+     return span;
+@@ -473,14 +458,9 @@
+       this.endEpochNanos = endEpochNanos;
+       hasEnded = true;
+-      traceLogger.info(
+-          "trace_id:"
+-		  + this.context.getTraceId()
+-		  + ", span_id:"
+-		  + this.context.getSpanId()
+-		  + ", service_name:"
+-		  + this.resource.getAttribute(ResourceAttributes.SERVICE_NAME)
+-		  + ", op_name:"
+-		  + this.name
+-		  );
++    }
++    if (LTTNG_ENABLED) {
++      String service = resource.getAttribute(AttributeKey.stringKey("service.name"));
++      traceSpanEnd(context.getTraceId(), context.getSpanId(),
++          service == null ? "unknown_service" : service, getName());
+     }
+     spanProcessor.onEnd(this);

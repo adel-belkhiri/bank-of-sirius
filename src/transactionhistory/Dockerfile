@@ -18,6 +18,6 @@ LABEL org.opencontainers.image.source=https://github.com/nginxinc/bank-of-sirius
 
 ENV APP_NAME transaction-history
 
-COPY target/transactionhistory.jar /app/libs/transactionhistory.jar
+COPY target/lttng/transactionhistory.jar /app/libs/transactionhistory.jar
 
-CMD ["java", "-Dlogging.config=/app/log4j2.xml", "-Djava.library.path=/usr/lib/x86_64-linux-gnu/jni", "-jar", "/app/libs/transactionhistory.jar"]
+CMD ["java", "-Dlogging.config=/app/log4j2.xml", "-jar", "/app/libs/transactionhistory.jar"]

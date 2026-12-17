@@ -5,8 +5,8 @@ if [ -z "${PORT}" ]; then
     exit 1
 fi
 
-if [ -z "${THREADS}" ]; then
-    >&2 echo "THREADS not set"
+if [ -z "${WORKERS}" ]; then
+    >&2 echo "WORKERS not set"
     exit 1
 fi
 
@@ -15,6 +15,13 @@ if [ -z "${LOG_LEVEL}" ]; then
 fi
 
 ADDITIONAL_PARAMS=""
+
+
+if [ -n "${THREADS}" ]; then
+  ADDITIONAL_PARAMS="${ADDITIONAL_PARAMS} --worker-class gthread --threads ${THREADS}"
+else
+  ADDITIONAL_PARAMS="${ADDITIONAL_PARAMS} --worker-class sync"
+fi
 
 if [ -n "${STATSD_HOST}" ]; then
   ADDITIONAL_PARAMS="${ADDITIONAL_PARAMS} --statsd-host ${STATSD_HOST}"
@@ -26,6 +33,6 @@ fi
 
 exec gunicorn \
     --bind ":${PORT}" \
-    --threads "${THREADS}" \
+    --workers "${WORKERS}" \
     --log-level "${LOG_LEVEL}" \
     ${ADDITIONAL_PARAMS}

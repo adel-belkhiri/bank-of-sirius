@@ -37,7 +37,10 @@ ENV PIP_CONFIG_FILE /env/etc/pip.conf
 ENV PATH /env/bin:$PATH
 
 COPY env/etc/pip.conf /env/etc/pip.conf
-COPY usr/local/bin/run_gunicorn.sh /usr/local/bin/run_gunicorn.sh
+COPY  usr/local/bin/run_gunicorn.sh /usr/local/bin/run_gunicorn.sh
+
+# Bullseye's security packages have moved off the live Debian mirrors.
+RUN sed -i 's|deb.debian.org/debian-security|archive.debian.org/debian-security|g' /etc/apt/sources.list
 
 RUN set -eux; \
     chmod +x /usr/local/bin/run_gunicorn.sh; \
@@ -48,23 +51,18 @@ RUN set -eux; \
     chown "app:app" /app; \
     chown "app:app" /env; \
     apt-get -qq update; \
-    apt-get install -qq -y ca-certificates python3 python3-pip python3-venv python3-wheel python3-lttngust liblttng-ust-dev liblttng-ctl-dev git; \
+    apt-get install -y --no-install-recommends ca-certificates python3 python3-pip python3-venv python3-wheel \
+        gcc python3-dev; \
     apt-get clean; \
     python3 -m venv --system-site-packages /env; \
+    rm -rf /var/lib/apt/lists/* /etc/machine-id
+
+RUN set -eux; \
     mkdir -p /env/cache /env/wheels/pytest /env/wheels/grpcio; \
     # Download wheels for frequently needed Python packages
     /env/bin/pip3 download --dest /env/wheels/pytest pytest; \
-    /env/bin/pip3 download --dest /env/wheels/grpcio grpcio==1.39.0; \
-    rm -rf /var/lib/apt/lists/* /root/.cache /env/cache/* /etc/machine-id
-
-# Install a patched version of opentelemetry-python
-RUN git clone https://github.com/open-telemetry/opentelemetry-python.git  /env/opentelemetry-python; \
-	cd /env/opentelemetry-python; \
-	git checkout v1.11.1;
-
-COPY ./patch/lttng-instrumentation.patch  /env/opentelemetry-python
-RUN cd /env/opentelemetry-python; \
-	git apply ./lttng-instrumentation.patch
+    /env/bin/pip3 download --dest /env/wheels/grpcio grpcio==1.39.0 six==1.16.0; \
+    rm -rf /root/.cache /env/cache/*
 
 EXPOSE 8080
 WORKDIR /app

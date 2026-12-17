@@ -1,6 +1,6 @@
 .PHONY: java-build
 java-build: ## Builds all Java applications
-	$Q $(MVN) --update-snapshots --file $(CURDIR)/pom.xml install -DskipTests
+	$Q $(MVN) --update-snapshots --file $(CURDIR)/pom.xml install -DskipTests -Dmaven.jar.forceCreation=true
 
 .PHONY: java-test
 java-test: java-build $(foreach project,$(JAVA_PROJECTS),src/$(project)/target/surefire-reports) ## Runs unit tests for all Java applications

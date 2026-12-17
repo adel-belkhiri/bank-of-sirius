@@ -10,12 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import os
-
-import bunyan
 import sys
-import lttngust
-import logging
-import lttngust.loghandler
 
 import tracing
 
@@ -24,14 +19,6 @@ if not APP_NAME:
     sys.exit('Missing required environment variable: APP_NAME')
 
 tracing.config = tracing.OpenTelemetryConfiguration(app_name=APP_NAME)
-tracing.config.setup_tracer_provider()
-
-# Conditionally enable the Open Telemetry trace ids in the gunicorn logs
-# only if Open Telemetry is enabled and logging is configured.
-if tracing.config.tracing_enabled:
-    tracing.config.setup_logging()
-
-# formatter = bunyan.BunyanFormatter()
 
 # By using APP_NAME we can share this gunicorn config file with all of
 # the Python Flask services.
@@ -54,9 +41,6 @@ logconfig_dict = {
             'formatter': 'bunyan',
             'stream': 'ext://sys.stdout'
         },
-        "lttng_log_handler": {
-            'class': 'lttngust.loghandler._Handler'
-        },
         "file_log_handler": {
             'class' : 'logging.handlers.RotatingFileHandler',
             'formatter': 'bunyan',
@@ -71,12 +55,6 @@ logconfig_dict = {
     "loggers": {
         "root": {
             'handlers': ['console']
-        },
-        'opentelemetry-ust': {
-            'formatter': 'generic',
-            'handlers': ['lttng_log_handler'],
-            'propagate': 0,
-            'qualname': 'opentelemetry-ust'
         },
         'gunicorn.error': {
             'formatter': 'generic',
@@ -96,15 +74,6 @@ logconfig_dict = {
 
 def post_fork(server, worker):
     server.log.info("Worker spawned (pid: %s)", worker.pid)
-    # The BatchSpanProcessor is not fork-safe and doesn’t work well
-    # with application servers (Gunicorn, uWSGI) which are based on
-    # the pre-fork web server model. The BatchSpanProcessor spawns
-    # a thread to run in the background to export spans to the
-    # telemetry backend. During the fork, the child process
-    # inherits the lock which is held by the parent process and
-    # deadlock occurs. We can use fork hooks to get around this
-    # limitation of the span processor.
-    # See: https://opentelemetry-python.readthedocs.io/en/latest/examples/fork-process-model/README.html
-
-    # With the above in mind, we setup the Open Telemetry exporters here
+    # Both UST and the batch exporter own threads. Initialize them after fork.
     tracing.config.setup_exporter()
+    tracing.config.setup_logging()

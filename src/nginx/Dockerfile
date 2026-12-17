@@ -12,95 +12,58 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-ARG ARCH=amd64
-
-FROM $ARCH/nginx:1.18.0
-
-# COPY --from=ghcr.io/nginxinc/amd64/ngx_otel_module:linux-libc-nginx-1.21.6 /usr/lib/nginx/modules/otel_ngx_module.so /usr/lib/nginx/modules/otel_ngx_module.so
-
-# Install build dependencies
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-	git wget pkg-config build-essential \
-	autoconf libtool \
-	libpcre3-dev libssl-dev \
-	libxml2-dev libxslt1-dev \
-	protobuf-compiler libcurl4-openssl-dev \
-	cmake clang libc++-dev \
-	libpopt-dev uuid-dev automake flex \
-	gobjc++ bison make libc6 libc6-dev libglib2.0-0 libglib2.0-dev
-
-# Install lttng-ust v2.13.*
+# The dynamic module must match the exact NGINX version of the runtime.
+ARG NGINX_VERSION=1.30.9
+FROM bos-java AS builder
+ARG NGINX_VERSION
+# Reuse the Ubuntu toolchain. UST must match the session daemon on the host.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      cmake curl make patch libpcre2-dev zlib1g-dev liblttng-ust-dev=2.15.* \
+      libabsl-dev libcurl4-openssl-dev libgrpc++-dev libprotobuf-dev protobuf-compiler-grpc protobuf-compiler && \
+    rm -rf /var/lib/apt/lists/*
 WORKDIR /tmp
-RUN wget https://lttng.org/files/urcu/userspace-rcu-latest-0.13.tar.bz2 && \
-	tar -xf userspace-rcu-latest-0.13.tar.bz2 && \
-	cd userspace-rcu-0.13.* && \
-	./configure --libdir=/usr/local/lib && \
-	make && \
-	make install && \
-	ldconfig
+RUN curl -fsSL --retry 3 "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" -o nginx.tar.gz && \
+    echo "ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039  nginx.tar.gz" | sha256sum -c - && \
+    tar xzf nginx.tar.gz && mv "nginx-${NGINX_VERSION}" nginx
+RUN curl -fsSL --retry 3 https://codeload.github.com/open-telemetry/opentelemetry-cpp/tar.gz/refs/tags/v1.6.0 -o sdk.tar.gz && \
+    echo "802cf9132ee847bd1c72b72bd8116055fd7e78f60a44bb9c10225b41f5e35bff  sdk.tar.gz" | sha256sum -c - && \
+    mkdir sdk && tar xzf sdk.tar.gz --strip-components=1 -C sdk && \
+    curl -fsSL --retry 3 https://codeload.github.com/open-telemetry/opentelemetry-proto/tar.gz/refs/tags/v0.17.0 -o proto.tar.gz && \
+    echo "f269fbcb30e17b03caa1decd231ce826e59d7651c0f71c3b28eb5140b4bb5412  proto.tar.gz" | sha256sum -c - && \
+    tar xzf proto.tar.gz --strip-components=1 -C sdk/third_party/opentelemetry-proto && \
+    sed -i 's|opentelemetry-proto/.git|opentelemetry-proto/opentelemetry|' sdk/cmake/opentelemetry-proto.cmake
+# Both binaries use the very same NGINX headers and feature flags.
+RUN cd nginx && ./configure --with-compat --prefix=/etc/nginx --sbin-path=/usr/sbin/nginx \
+    --conf-path=/etc/nginx/nginx.conf --pid-path=/tmp/nginx.pid --error-log-path=/dev/stderr --http-log-path=/dev/stdout && \
+    make -j2 && make install
+COPY patch/lttng-instrumentation.patch /tmp/
+RUN cd sdk && patch --fuzz=0 -p1 < ../lttng-instrumentation.patch && \
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_CXX_STANDARD=17 \
+      -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+      -DBUILD_TESTING=OFF -DWITH_EXAMPLES=OFF -DWITH_ABSEIL=ON \
+      -DWITH_OTLP=ON -DWITH_OTLP_GRPC=ON -DWITH_OTLP_HTTP=OFF && \
+    cmake --build build -j2 && cmake --install build
+RUN curl -fsSL --retry 3 https://codeload.github.com/open-telemetry/opentelemetry-cpp-contrib/tar.gz/1ec94c82095bab61f06c7393b6f3272469d285af -o contrib.tar.gz && \
+    echo "3641ba87cabd15ad5c5740d0c6691af985feea1845eb84bf56d32479a890282a  contrib.tar.gz" | sha256sum -c - && \
+    tar xzf contrib.tar.gz && cd opentelemetry-cpp-contrib-*/instrumentation/nginx && \
+    sed -i 's|URL "http://nginx.org/download/.*|URL "/tmp/nginx.tar.gz"|' nginx.cmake && \
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_CXX_STANDARD=17 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && \
+    cmake --build build -j2 && cmake --install build
 
-WORKDIR /tmp
-RUN wget https://lttng.org/files/lttng-ust/lttng-ust-latest-2.13.tar.bz2 && \
-	tar -xf lttng-ust-latest-2.13.tar.bz2 && \
-	cd lttng-ust-2.13.* && \
-	./configure --disable-numa --libdir=/usr/local/lib \
-        LDFLAGS='-L/usr/local/lib -L/usr/lib' && \
-	make && \
-	make install && \
-	make clean && \
-	ldconfig
+# Resolve the distro-specific gRPC ABI from the binary we just built.
+RUN dpkg-query -W -f='${Depends}\n' libgrpc++-dev | tr ',' '\n' | \
+    awk '$1 ~ /^libgrpc\+\+[0-9]/ { print $1 }' >/tmp/grpc-runtime && test -s /tmp/grpc-runtime
 
-# Install gRPC and its dependencies
-WORKDIR /tmp
-RUN git clone -b v1.48.0 https://github.com/grpc/grpc.git
-RUN cd grpc && \
-    git submodule update --init && \
-    mkdir -p cmake/build && \
-    cd cmake/build && \
-    cmake ../.. && \
-    make -j4 && \
-    make install && \
-	ldconfig && \
-	make clean
-
-WORKDIR /tmp
-# Clone the OpenTelemetry C++ SDK and build it
-RUN git clone --single-branch -b v1.6.0 https://github.com/open-telemetry/opentelemetry-cpp.git
-COPY ./patch/lttng-instrumentation.patch  opentelemetry-cpp/
-RUN cd opentelemetry-cpp \
-	&& git apply  ./lttng-instrumentation.patch \
-    && mkdir build \
-    && cd build \
-    && cmake -DCMAKE_BUILD_TYPE=release \
-       -DBUILD_TESTING=OFF \
-       -DWITH_EXAMPLES=OFF \
-       -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-       -DWITH_ABSEIL=ON \
-       -DWITH_OTLP=ON \
-       ..  \
-    && make -j4 \
-    && make install \
-	&& make clean
-
-WORKDIR /tmp
-# Clone the OpenTelemetry instrumentation modules from GitHub and build the Nginx module
-RUN git clone --single-branch https://github.com/open-telemetry/opentelemetry-cpp-contrib.git
-RUN cd opentelemetry-cpp-contrib/instrumentation/nginx \
-    && mkdir build \
-    && cd build \
-    && cmake -DgRPC_BUILD_GRPC_NODE_PLUGIN=OFF \
-                        -DgRPC_BUILD_GRPC_OBJECTIVE_C_PLUGIN=OFF \
-                        -DgRPC_BUILD_GRPC_PHP_PLUGIN=OFF \
-                        -DgRPC_BUILD_GRPC_PYTHON_PLUGIN=OFF \
-                        -DgRPC_BUILD_GRPC_RUBY_PLUGIN=OFF \
-                       ..\
-    && make -j4 \
-    && make install \
-	&& make clean
-
-#ENV LTTNG_UST_DEBUG 1
-
-COPY etc/nginx/nginx.conf /etc/nginx/nginx.conf
-COPY etc/nginx/otel-nginx.toml /etc/nginx/otel-nginx.toml
-COPY etc/nginx/conf.d/default.conf /etc/nginx/conf.d/default.conf
+FROM ubuntu:26.10
+COPY --from=builder /tmp/grpc-runtime /tmp/grpc-runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      liblttng-ust1t64=2.15.* libpcre2-8-0 zlib1g $(cat /tmp/grpc-runtime) && \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=builder /usr/sbin/nginx /usr/sbin/nginx
+COPY --from=builder /usr/local/otel_ngx_module.so /usr/local/
+COPY --from=builder /etc/nginx/mime.types /etc/nginx/
+COPY etc/nginx/ /etc/nginx/
+# The master loads the SDK before forking. Reconnect each worker to sessiond.
+ENV LD_PRELOAD=liblttng-ust-fork.so.1
+RUN nginx -t
+CMD ["nginx", "-g", "daemon off;"]

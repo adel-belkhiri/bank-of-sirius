@@ -1,32 +1,30 @@
-version: "3"
-
 services:
+  # Keep the collector and Jaeger off the host's OTLP and diagnostics ports.
   jaeger:
     image: "jaegertracing/all-in-one"
-    network_mode: host
-    expose:
-      - "14250/tcp"
-#    ports:
-#      - "16686:16686/tcp"
+    ports:
+      - "127.0.0.1:16686:16686"
     logging:
-      driver: none
+      driver: local
 
   otel-exporter:
     image: otel/opentelemetry-collector
     depends_on:
       - "jaeger"
-    network_mode: host
-    expose:
-      - "9978/tcp"
+    ports:
+      - "127.0.0.1:9978:9978"
+      - "127.0.0.1:9979:9979"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command: "--config /otel-config.yaml"
     volumes:
       - ./docker-compose-otel-config.yaml:/otel-config.yaml:ro
     logging:
-      driver: none
-
+      driver: local
 
   accounts-db:
     image: "bos-accounts-db"
+    pull_policy: never
     depends_on:
       - "otel-exporter"
 #    links:
@@ -45,6 +43,7 @@ services:
 
   ledger-db:
     image: "bos-ledger-db"
+    pull_policy: never
     depends_on:
       - "otel-exporter"
     network_mode: host
@@ -65,6 +64,7 @@ services:
 
   balance-reader:
     image: "bos-balancereader"
+    pull_policy: never
     depends_on:
       - "otel-exporter"
       - "ledger-db"
@@ -91,9 +91,11 @@ services:
       ENABLE_TRACING: "true"
       ENABLE_METRICS: "true"
       PUB_KEY_PATH: "/jwt_keys/jwtRS256.key.pub"
+      LD_PRELOAD: liblttng-ust-fork.so
 
   ledger-writer:
     image: "bos-ledgerwriter"
+    pull_policy: never
     depends_on:
       - "otel-exporter"
       - "ledger-db"
@@ -121,9 +123,11 @@ services:
       ENABLE_TRACING: "true"
       ENABLE_METRICS: "true"
       PUB_KEY_PATH: "/jwt_keys/jwtRS256.key.pub"
+      LD_PRELOAD: liblttng-ust-fork.so
 
   transaction-history:
     image: "bos-transactionhistory"
+    pull_policy: never
     depends_on:
       - "otel-exporter"
       - "ledger-db"
@@ -149,9 +153,11 @@ services:
       ENABLE_TRACING: "true"
       ENABLE_METRICS: "true"
       PUB_KEY_PATH: "/jwt_keys/jwtRS256.key.pub"
+      LD_PRELOAD: liblttng-ust-fork.so
 
   contacts:
     image: "bos-contacts"
+    pull_policy: never
     depends_on:
       - "otel-exporter"
       - "accounts-db"
@@ -168,7 +174,8 @@ services:
     environment:
       APP_NAME: "contacts"
       LOG_LEVEL: info
-      THREADS: 5
+      WORKERS: 4
+      THREADS: 4
       VERSION: "1.x-dev"
       PORT: "8040"
       OTEL_PYTHON_LOG_LEVEL: "info"
@@ -185,6 +192,7 @@ services:
 
   user-service:
     image: "bos-userservice"
+    pull_policy: never
     depends_on:
       - "otel-exporter"
       - "accounts-db"
@@ -201,7 +209,8 @@ services:
     environment:
       APP_NAME: "userservice"
       LOG_LEVEL: info
-      THREADS: 5
+      WORKERS: 4
+      THREADS: 4
       VERSION: "1.x-dev"
       PORT: "8050"
       OTEL_PYTHON_LOG_LEVEL: "info"
@@ -218,6 +227,7 @@ services:
 
   frontend:
     image: "bos-frontend"
+    pull_policy: never
     depends_on:
       - "otel-exporter"
       - "balance-reader"
@@ -243,7 +253,8 @@ services:
       APP_NAME: "frontend"
       VERSION: "1.x-dev"
       LOG_LEVEL: "debug"
-      THREADS: 5
+      WORKERS: 4
+      THREADS: 4
       DEFAULT_USERNAME: "testuser"
       DEFAULT_PASSWORD: "password"
       BALANCES_API_ADDR: "localhost:8010"
@@ -262,21 +273,19 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://localhost:9978"
       PUB_KEY_PATH: "/jwt_keys/jwtRS256.key.pub"
       PRIV_KEY_PATH: "/jwt_keys/jwtRS256.key"
+    logging:
+      driver: none
 
   nginx:
-    image: "bos-nginx"
+    image: bos-nginx
+    pull_policy: never
+    extra_hosts:
+      - "otel-exporter:127.0.0.1"
     depends_on:
       - "otel-exporter"
       - "frontend"
-#    links:
-#      - "otel-exporter"
-#      - "frontend"
     network_mode: host
-#    ports:
-#      - "8080:8080/tcp"
     volumes:
       - /var/run/lttng:/var/run/lttng
-      - /dev/shm:/dev/shm
-    environment:
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://localhost:9978"
-      LD_PRELOAD: liblttng-ust-fork.so
+    logging:
+      driver: local

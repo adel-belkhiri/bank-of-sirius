@@ -21,9 +21,9 @@ receivers:
           scrape_interval: 120s
           static_configs:
             - targets:
-              - "localhost:8010"
-              - "localhost:8030"
-              - "localhost:8020"
+              - "host.docker.internal:8010"
+              - "host.docker.internal:8030"
+              - "host.docker.internal:8020"
           metrics_path: "/z/prometheus"
 
 processors:
@@ -33,11 +33,10 @@ exporters:
   prometheus:
     endpoint: "0.0.0.0:8889"
 
-  logging:
-#    logLevel: debug
+  debug:
 
-  jaeger:
-    endpoint: "localhost:14250"
+  otlp_grpc/jaeger:
+    endpoint: "jaeger:4317"
     tls:
       insecure: true
 
@@ -46,10 +45,10 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [logging, jaeger]
+      exporters: [debug, otlp_grpc/jaeger]
     metrics:
       receivers: [otlp, prometheus]
       processors: [batch]
-      exporters: [logging]
+      exporters: [debug]
 
   extensions: [health_check, pprof, zpages]
